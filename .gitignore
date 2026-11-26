@@ -1,0 +1,7 @@
+build/
+dist/
+*.bak
+__pycache__/
+# memory dumps and decoded game text from the probe tools
+tools/*.txt
+tools/texts.json

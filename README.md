@@ -1,0 +1,69 @@
+# Onboard Workbench
+
+Put an **Onboard Workbench** block on a ship and it carries its own workbench. Stand at the block, press **Return To
+Workbench**, edit, and respawn: the ship comes back where it was, out at sea, instead of at the dock.
+
+An SWML mod (Stormworks Mod Loader). The zip contains the mod and the block.
+
+## Who installs it
+
+Your PC only. **Single player.** Multiplayer is not supported: the host can't see when a client is in the editor.
+
+## How to use it
+
+1. Install [SWML](https://swml.kivts.net/install), click **Add Mods...** in the SWML window and pick the zip.
+2. Start Stormworks from Steam. In a new world, enable the **Onboard Workbench** data mod. For an existing world, see
+   "Existing worlds" below.
+3. In the vehicle editor, place the **Onboard Workbench** block (a small workbench) on a floor of your ship and spawn
+   the ship.
+4. A few seconds after spawning you see "vehicle N has its own workbench". The ship now has a workbench area that
+   moves with it.
+5. More than 300 m from the workbench it was spawned at, stand within 3 m of the block and look at the ship:
+   **Return To Workbench** appears. Away from the block, and anywhere within 300 m of its home workbench, the ship
+   belongs to its home workbench as usual (that prompt shows within 250 m of it).
+6. Edit and spawn. The ship respawns where it was, and you land on top of it.
+
+The workbench area is sized to the ship: its hull, room for it to roll and pitch, plus 2 m on every side to build on
+(never smaller than the dock's 7.5 x 7.5 x 15 m). It grows after the respawn if you made the ship bigger.
+
+**F8** turns every onboard workbench off (ships go back to their normal workbench) and on again. It does nothing
+while you're in the editor.
+
+## Settings
+
+Change these on the mod's Settings tab in the SWML window. The value shown is the default.
+
+- `[workbench] hotkey=f8`: the on/off key. A key name like f8, insert, or with modifiers: ctrl+f8.
+- `[workbench] reach=3`: Return To Workbench only within this many metres of the block. 0 = anywhere on the ship.
+- `[workbench] margin=2`: free space (metres) around the ship on every side of its workbench area.
+
+## Good to know
+
+- Returning to a workbench rebuilds the ship from its design, like at a dock: damage is repaired and tanks and
+  batteries start as set in the editor.
+- The ship respawns exactly where it was. Close to shore, part of it can end up in the ground.
+- After a respawn you land just above the ship's highest point. With a tall mast, that is a drop onto the deck.
+- Fast Spawn older than 1.9.1 can drop turrets and other parts on pivots at respawn; update it.
+- The mod finds everything in the game by name and code pattern. If a game update moves something it needs, it turns
+  itself off and says so on the Mods tab, instead of risking your saves.
+
+## Existing worlds
+
+Stormworks only loads data mods a world was created with. To add the block to an existing world, add the mod to the
+world's `scene.xml` (`<active_mods>` → `<mod_path value=".../Stormworks/data/mods/onboard_workbench"/>`), with the
+game closed and a backup made.
+
+## Building from source
+
+- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK). `gen/` holds empty stand-ins
+  for SWML's per-build headers, because the mod looks everything up at run time instead of using fixed addresses.
+- `game/`: the Onboard Workbench block (definition and model), installed by SWML as the mod's game data.
+- `build.bat`: set `SWML_SDK_DIR` to the SDK folder and `VCVARS` to your `vcvars64.bat`; needs CMake and Ninja.
+- `tools/package.py`: builds the release zip in `dist/` (`--install` also installs it locally).
+- The other `tools/` scripts are the Python probes used to find the game structures the mod uses (read-only memory
+  scans of a running game, disassembly helpers), plus `repair_tiles.py`, which repairs save tiles damaged by builds
+  before 0.5.6.
+
+## Something wrong?
+
+Its log is `onboard_workbench.log` in `%LOCALAPPDATA%\swml\logs\mods`, or use **Open logs** in the SWML window.
