@@ -16,7 +16,7 @@ game_xml = re.sub(r'desc="([^"]*)"', lambda m: 'desc="%s [v%s built %s]"' % (re.
                   game_xml, count=1)
 
 files = {'mod.ini': os.path.join(root, 'mod.ini'), dll: os.path.join(root, 'build', dll),
-         'settings.default.ini': os.path.join(root, 'settings.default.ini'), 'README.md': os.path.join(root, 'README.md')}
+         'settings.default.ini': os.path.join(root, 'settings.default.ini'), 'README.md': os.path.join(root, 'README.md'), 'LICENSE': os.path.join(root, 'LICENSE')}
 for dp, _, fs in os.walk(os.path.join(root, 'game')):
     for f in fs:
         full = os.path.join(dp, f)
