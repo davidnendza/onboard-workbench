@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "id": "hotkey",
+      "section": "workbench",
+      "key": "hotkey",
+      "type": "keybind",
+      "default": "f8",
+      "restart": true,
+      "description": "The key that turns every onboard workbench off, and on again.\nA key name like f8, f9 or insert.\nSymbol keys go by name: slash, minus, comma, period.\nModifiers work too: ctrl+f8, shift+f8, alt+f8."
+    },
+    {
+      "id": "reach",
+      "section": "workbench",
+      "key": "reach",
+      "type": "number",
+      "default": 3,
+      "min": 0,
+      "max": 100,
+      "restart": true,
+      "description": "Return To Workbench shows up only while someone stands within this many metres of the Onboard Workbench block.\n0 = anywhere on the ship.\n0 to 100."
+    },
+    {
+      "id": "margin",
+      "section": "workbench",
+      "key": "margin",
+      "type": "number",
+      "default": 2,
+      "min": 0.5,
+      "max": 20,
+      "restart": true,
+      "description": "Free space in metres around the ship on every side of its workbench area, so you can build it bigger.\n0.5 to 20."
+    }
+  ]
+}

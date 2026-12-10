@@ -33,9 +33,10 @@ while you're in the editor.
 
 Change these on the mod's Settings tab in the SWML window. The value shown is the default.
 
-- `[workbench] hotkey=f8`: the on/off key. A key name like f8, insert, or with modifiers: ctrl+f8.
-- `[workbench] reach=3`: Return To Workbench only within this many metres of the block. 0 = anywhere on the ship.
-- `[workbench] margin=2`: free space (metres) around the ship on every side of its workbench area.
+- `[workbench] hotkey=f8`: the on/off key. A key name like f8, insert, or with modifiers: ctrl+f8. Symbol keys go by name
+  (slash, minus, comma, period); a typed `/` isn't understood and the mod keeps f8.
+- `[workbench] reach=3`: Return To Workbench only within this many metres of the block. 0 = anywhere on the ship. 0 to 100.
+- `[workbench] margin=2`: free space (metres) around the ship on every side of its workbench area. 0.5 to 20.
 
 ## Good to know
 
