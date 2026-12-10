@@ -74,7 +74,7 @@ void* find_grid_source(uintptr_t vt_grid, const char* src_name, const float dims
 void* tile_loaded_def(void* scene, int cx, int cz, void** inst) {
     *inst = nullptr;
     __try {
-        const uint8_t* table = static_cast<uint8_t*>(scene) + 0x6478;
+        const uint8_t* table = static_cast<uint8_t*>(scene) + kSceneTiles;
         const uint8_t* roots = rd<const uint8_t*>(table, 0x40);
         const uint32_t nroots = rd<uint32_t>(table, 0x48);
         for (uint32_t r = 0; r < nroots && r < 64; r++) {
@@ -169,7 +169,9 @@ bool console_ok(const uint8_t* o) {
     __try {
         const char* label = rd<const char*>(o, 0x258);
         const char* target = rd<const char*>(o, 0x240);
+        // +0x26c == 2: interact type "workbench" (the server's Return needs it; all 71 rom Workbench consoles have it).
         return rd<uint32_t>(o, 0x260) == 9 && label && !memcmp(label, "Workbench", 9) && rd<uint32_t>(o, 0x1c8) == 0 &&
+               rd<uint32_t>(o, 0x26c) == 2 &&
                target && rd<uint32_t>(o, 0x248) > 0 && memcmp(target, "refit_", 6) != 0; // never one of our copies
     } __except (seh_filter(GetExceptionInformation())) {
         return false;
@@ -280,6 +282,48 @@ int take_prefixed_consoles(void* def, uintptr_t vt_inter, const char* prefix, vo
     return taken;
 }
 
+uint32_t object_id(const void* obj) {
+    __try {
+        return obj ? rd<uint32_t>(obj, kObjId) : 0;
+    } __except (seh_filter(GetExceptionInformation())) {
+        return 0;
+    }
+}
+
+bool object_set_id(void* obj, uint32_t id) {
+    __try {
+        if (!obj) return false;
+        wr<uint32_t>(obj, kObjId, id);
+        return true;
+    } __except (seh_filter(GetExceptionInformation())) {
+        return false;
+    }
+}
+
+uint32_t next_object_id(void* def) {
+    __try {
+        if (!def) return 0;
+        const uint32_t id = rd<uint32_t>(def, kDefIdCounter) + 1;
+        if (!id) return 0; // wrapped (never in practice): 0 is "no id"
+        wr<uint32_t>(def, kDefIdCounter, id);
+        return id;
+    } __except (seh_filter(GetExceptionInformation())) {
+        return 0;
+    }
+}
+
+void* lookup_object_id(const GameFns& g, void* def, uint32_t id, bool* ok) {
+    *ok = false;
+    if (!g.find_by_id || !def) return nullptr;
+    __try {
+        void* r = g.find_by_id(def, id);
+        *ok = true;
+        return r;
+    } __except (seh_filter(GetExceptionInformation())) {
+        return nullptr;
+    }
+}
+
 void destroy_object(void* obj) {
     __try {
         using Dtor = void*(__fastcall*)(void*, uint32_t);
@@ -291,7 +335,7 @@ void destroy_object(void* obj) {
 
 void* find_record(void* scene, int vehicle_id) {
     __try {
-        const uint8_t* t = static_cast<uint8_t*>(scene) + 0x4990;
+        const uint8_t* t = static_cast<uint8_t*>(scene) + kSceneRecords;
         void** arr = rd<void**>(t, 0x320);
         const uint32_t cap = rd<uint32_t>(t, 0x328), head = rd<uint32_t>(t, 0x32c), count = rd<uint32_t>(t, 0x330);
         for (uint32_t i = 0; i < count && cap; i++) {
@@ -539,7 +583,7 @@ bool console_source_ok(const void* src) { return console_ok(static_cast<const ui
 void* find_record_named(void* scene, const char* name, int skip_vid, int* vid_out) {
     const size_t len = strlen(name);
     __try {
-        const uint8_t* t = static_cast<uint8_t*>(scene) + 0x4990;
+        const uint8_t* t = static_cast<uint8_t*>(scene) + kSceneRecords;
         void** arr = rd<void**>(t, 0x320);
         const uint32_t cap = rd<uint32_t>(t, 0x328), head = rd<uint32_t>(t, 0x32c), count = rd<uint32_t>(t, 0x330);
         for (uint32_t i = 0; i < count && cap; i++) {
@@ -620,9 +664,9 @@ int rename_links(const GameFns& g, void* scene, const char* from, const char* to
     int n = 0;
     __try {
         const uint8_t* sc = static_cast<const uint8_t*>(scene);
-        // vehicle records: ring at scene+0x4990+0x320, name at +0x68, position at +0x78
+        // vehicle records: ring at scene+kSceneRecords+0x320, name at +0x68, position at +0x78
         {
-            const uint8_t* t = sc + 0x4990 + 0x320;
+            const uint8_t* t = sc + kSceneRecords + 0x320;
             void** arr = rd<void**>(t, 0);
             const uint32_t cap = rd<uint32_t>(t, 8), head = rd<uint32_t>(t, 12), count = rd<uint32_t>(t, 16);
             for (uint32_t i = 0; i < count && cap; i++) {
@@ -666,7 +710,7 @@ bool chain_ok(const void* rb, const void* body, int vid) {
         const uint8_t* wrap = rd<const uint8_t*>(rb, 0x1f8);
         if (!wrap) return false;
         const uint8_t* back = rd<const uint8_t*>(wrap, 0xc0);
-        return back == static_cast<const uint8_t*>(body) + 0x260 && rd<int>(body, 0x264) == vid;
+        return back == static_cast<const uint8_t*>(body) + kBodyLink && rd<int>(body, kBodyVid) == vid;
     } __except (seh_filter(GetExceptionInformation())) {
         return false;
     }
@@ -714,7 +758,7 @@ int rename_links2(const GameFns& g, void* scene, const char* from, const char* r
     const size_t flen = strlen(from);
     __try {
         const uint8_t* sc = static_cast<const uint8_t*>(scene);
-        return rename_ring(g, sc + 0x4990 + 0x320, 0x68, 0x78, from, flen, rec_name, rec_pos, -1) +
+        return rename_ring(g, sc + kSceneRecords + 0x320, 0x68, 0x78, from, flen, rec_name, rec_pos, -1) +
                rename_ring(g, sc + 0x18, 0x18, 0x28, from, flen, grp_name, grp_pos, -1);
     } __except (seh_filter(GetExceptionInformation())) {
         return -1;
@@ -777,7 +821,7 @@ int records_with_prefix(void* scene, const char* prefix, int* vids, char (*names
     const size_t plen = strlen(prefix);
     int n = 0;
     __try {
-        const uint8_t* t = static_cast<uint8_t*>(scene) + 0x4990 + 0x320;
+        const uint8_t* t = static_cast<uint8_t*>(scene) + kSceneRecords + 0x320;
         void** arr = rd<void**>(t, 0);
         const uint32_t cap = rd<uint32_t>(t, 8), head = rd<uint32_t>(t, 12), count = rd<uint32_t>(t, 16);
         for (uint32_t i = 0; i < count && cap && n < room; i++) {

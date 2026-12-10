@@ -12,12 +12,14 @@
 // The hotkey (F8) turns the whole thing off: links go back to the original workbench, the copies are removed.
 //
 // Lifetime (three review rounds, 2026-11-18): the game tells us when things die. Destructor hooks on the game state
-// (world teardown), tile definitions (tile unload), and edit_grid/interactable objects run BEFORE the memory is
-// freed and, under the same lock as tick(), clear every pointer we hold into it. Scans carry the world generation
+// (world teardown) and edit_grid/interactable objects run BEFORE the memory is freed and, under the same lock as
+// tick(), clear every pointer we hold into it. A tile unload deletes our box and console through those same
+// destructors (the tile definition's destructor deletes every object in its rings), so a.obj/a.con are cleared
+// before the tile definition goes; a.def is only ever used while a.obj is set. Scans carry the world generation
 // and an object-free counter; stale results are thrown away. Game objects are touched only on the game thread in
 // tick(), only while physics is stepping, and only after an identity check (vtable + our name).
-// Layout facts (game build PE 0x6afb81d6): reference-vehicle-workbench-link, reference-vehicle-component-memory,
-// reference-native-game-memory-mod-safety in the vault.
+// Layout facts (checked on game build PE 0x6b17ced0, v1.15.28): reference-vehicle-workbench-link,
+// reference-vehicle-component-memory, reference-native-game-memory-mod-safety in the vault.
 #include <algorithm>
 #include "game.h"
 #include "hooks.h"
@@ -50,7 +52,8 @@ uint64_t g_gen = 1;                          // world generation, bumped when th
 std::atomic<uint64_t> g_free_epoch{0};       // bumped whenever a box or console object is destroyed
 
 // ---- physics hook: heartbeat only ----
-constexpr uintptr_t kIntegrateRva = 0x136200;
+// btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), build 0x6b17ced0 (0x136200 on 0x6b0b0b98).
+constexpr uintptr_t kIntegrateRva = 0x13e4d0;
 constexpr uint8_t kIntegratePrologue[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48,
                                           0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x4c};
 using IntegrateFn = void(__fastcall*)(void*, double);
@@ -94,12 +97,16 @@ const char* const kCompClasses[] = {"base", "basic", "basic_dynamic", "block", "
     "rx", "scope", "seat", "sign", "ski", "solid_rocket", "sonar", "stabilizer", "steam", "tool", "torque", "train",
     "transmission_line", "water", "weapon", "wheel", "wheel_advanced", "winch"};
 uintptr_t g_vt_char = 0; // c_scene_object_character: +0x08 world matrix, translation at +0x68
-// Game states (c_application_state_game +0x350 = the current one; confirmed 2026-11-19: simulation -> vehicle_editor
-// while the workbench editor is open). c_scene is embedded in the application state at +0x120c0.
+// Game states (c_application_state_game +kAppCurrentState = the current one; confirmed 2026-11-19: simulation ->
+// vehicle_editor while the workbench editor is open). c_scene is embedded in the application state at +kSceneInApp.
+// Build 0x6b17ced0: both moved by -0x60 (were 0x350 and 0x120c0 on 0x6b0b0b98).
 uintptr_t g_vt_app = 0, g_vt_sim = 0;
-constexpr size_t kSceneInApp = 0x120c0, kAppCurrentState = 0x350;
+constexpr size_t kSceneInApp = 0x12060, kAppCurrentState = 0x2f0;
 GameFns g_fns;
 bool g_ok = false;
+// The fixed struct offsets (anchor.h, kSceneInApp, kAppCurrentState) were checked against this exe build only
+// (Stormworks v1.15.28). Any other build: the mod stays off instead of writing through offsets that may have moved.
+constexpr uint32_t kGameBuild = 0x6b17ced0;
 constexpr char kBlockId[] = "onboard_workbench"; // the part's definition id (game/data/definitions/<id>.xml)
 constexpr char kNamePrefix[] = "refit_";
 constexpr int kMaxAnchors = 16;
@@ -140,6 +147,13 @@ struct Anchor {
     bool stay_seen = false; // seen in the current scan (once per scan, even with several blocks)
     bool linked_at_freeze = false; // the ship left while its links named our box: a return into it, keep the box
     int sim_scans = 0;      // scans in plain simulation since the box froze (bounds the "someone near" veto)
+    // Last id-lookup result logged by box_findable (logged again only when it changes).
+    uint32_t chk_id = 0;
+    const void* chk_hit = nullptr;
+    const void* chk_def = nullptr;
+    const char* chk_why = nullptr;
+    uint64_t retry_tick = 0; // a box we had to drop because the ship couldn't be linked to it: rebuild no sooner (g_ticks)
+    int drops = 0;           // boxes dropped in a row that way (3: no more; each one stays in its tile until it unloads)
 };
 std::vector<Anchor> g_anchors;
 
@@ -234,7 +248,7 @@ std::atomic<int> g_line_count{0};
 
 // ---- destructor hooks: the game tells us before it frees things ----
 using DeletingDtor = void*(__fastcall*)(void*, uint32_t);
-DeletingDtor g_app_dtor = nullptr, g_tdef_dtor = nullptr, g_grid_dtor = nullptr, g_con_dtor = nullptr;
+DeletingDtor g_app_dtor = nullptr, g_grid_dtor = nullptr, g_con_dtor = nullptr;
 
 void forget_world(const char* why) {
     if (!g_anchors.empty() || g_scene) swlog("%s: forgetting %zu ship workbenches (no memory touched)", why,
@@ -255,18 +269,6 @@ void* __fastcall app_state_dtor(void* self, uint32_t flags) {
         forget_world("game state destroyed (left the world)");
     }
     return g_app_dtor(self, flags);
-}
-
-void* __fastcall tile_def_dtor(void* self, uint32_t flags) {
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_mu);
-        for (auto& a : g_anchors)
-            if (a.def == self) {
-                swlog("%s: tile (%d, %d) unloading; its box goes with it", a.name.c_str(), a.cx, a.cz);
-                a.obj = a.con = a.def = nullptr;
-            }
-    }
-    return g_tdef_dtor(self, flags);
 }
 
 void* volatile g_src_grid = nullptr; // copy sources handed out by the last scans (compared, never dereferenced here)
@@ -290,8 +292,11 @@ void* __fastcall con_dtor(void* self, uint32_t flags) {
     return g_con_dtor(self, flags);
 }
 
-// Hook vtable slot `slot` of an RTTI class (its deleting destructor, found 2026-11-18: game state slot 0 size
-// 0xce7c0, tile definition slot 4 size 0x388, edit_grid slot 0 size 0x278, interactable slot 0 size 0x280).
+// Hook vtable slot `slot` of an RTTI class (its deleting destructor, found 2026-11-18: game state slot 0, edit_grid
+// slot 0 size 0x278, interactable slot 0 size 0x280; same code on build 0x6b17ced0).
+// No tile-definition hook: c_scene_tile_definition has only 3 virtual functions and no virtual destructor. The old
+// "slot 4" hook (up to v0.7.0) read past its vtable into the next class's (c_scene_object_logic_audio's deleting
+// destructor on 0x6b0b0b98, so it never fired for a tile); on 0x6b17ced0 that slot is not code at all.
 bool hook_vslot(const char* cls, int slot, void* detour, void** original) {
     const uintptr_t vt = rtti_vtable(game_base(), cls);
     if (!vt) {
@@ -307,10 +312,6 @@ bool install_app_hook() {
            hook_vslot(".?AUc_application_state_game@@", 0, reinterpret_cast<void*>(&app_state_dtor),
                       reinterpret_cast<void**>(&g_app_dtor));
 }
-bool install_tdef_hook() {
-    return hook_vslot(".?AUc_scene_tile_definition@@", 4, reinterpret_cast<void*>(&tile_def_dtor),
-                      reinterpret_cast<void**>(&g_tdef_dtor));
-}
 bool install_grid_hook() {
     return hook_vslot(".?AUc_scene_object_edit_grid@@", 0, reinterpret_cast<void*>(&grid_dtor),
                       reinterpret_cast<void**>(&g_grid_dtor));
@@ -320,7 +321,6 @@ bool install_con_hook() {
                       reinterpret_cast<void**>(&g_con_dtor));
 }
 HookRegistrar g_reg_app{{"refit world teardown", false, &install_app_hook}};
-HookRegistrar g_reg_tdef{{"refit tile unload", false, &install_tdef_hook}};
 HookRegistrar g_reg_grid{{"refit box free", false, &install_grid_hook}};
 HookRegistrar g_reg_con{{"refit console free", false, &install_con_hook}};
 // ---- tile-state save: keep our consoles out of it ----
@@ -360,7 +360,7 @@ bool install_tile_save_hook() {
     return hook_address(fn, reinterpret_cast<void*>(&tile_save_detour), reinterpret_cast<void**>(&g_tile_save));
 }
 HookRegistrar g_reg_tsave{{"refit tile save", false, &install_tile_save_hook}};
-bool hooks_ok() { return g_integrate && g_app_dtor && g_tdef_dtor && g_grid_dtor && g_con_dtor && g_tile_save; }
+bool hooks_ok() { return g_integrate && g_app_dtor && g_grid_dtor && g_con_dtor && g_tile_save; }
 
 // ---- scan worker (one at a time; results handed over with g_scan_state) ----
 constexpr int kMaxBlocks = 256;
@@ -502,11 +502,33 @@ void console_from(const Anchor& a, const BodySnap& b, const double* box, double*
 
 int cell_of(double v) { return int(std::floor(v / 1000 + 0.5)); }
 
+// The point a Return teleports the player to, from the console's matrix cm (server 0x7e90ec on 0x6b17ced0): the
+// console origin plus h along the matrix's first column, h = float((+0x228 - +0x210) * 0.5) + 1. The client looks the
+// box up by id in the tile under this point (0x7de160: msg+0x18 -> cell), so it must lie in the box's cell. False if
+// unreadable or absurd.
+bool console_return_xz(const void* con, const double* cm, double* x, double* z) {
+    double e[4];
+    if (!con || !read_doubles(static_cast<const uint8_t*>(con) + 0x210, e, 4)) return false;
+    const double h = double(float((e[3] - e[0]) * 0.5) + 1.0f);
+    if (!std::isfinite(h) || std::fabs(h) > 200) return false;
+    *x = cm[12] + h * cm[0], *z = cm[14] + h * cm[2];
+    return std::isfinite(*x) && std::isfinite(*z);
+}
+// Shift a console matrix so that point stays inside cell (cx, cz), 1 m from its edges. Near a tile edge the player
+// then lands a little off the block after a respawn, instead of the client searching the neighbouring tile.
+void clamp_console_cell(const void* con, double* cm, int cx, int cz) {
+    double x, z;
+    if (!console_return_xz(con, cm, &x, &z)) return;
+    const auto in = [](double v, int c) { return std::fmin(std::fmax(v, (c - 0.5) * 1000 + 1), (c + 0.5) * 1000 - 1); };
+    cm[12] += in(x, cx) - x;
+    cm[14] += in(z, cz) - z;
+}
+
 void compute_console_rel(Anchor& a, const BodySnap& hull) {
     double vm[16] = {};
     double block[3] = {hull.pos[0], hull.pos[1] + 1.0, hull.pos[2]};
     bool vm_ok = false;
-    if (a.body && read_doubles(static_cast<const uint8_t*>(a.body) + 0xc40, vm, 16) && std::fabs(vm[15] - 1) < 1e-6) {
+    if (a.body && read_doubles(static_cast<const uint8_t*>(a.body) + kBodyGrid, vm, 16) && std::fabs(vm[15] - 1) < 1e-6) {
         double b[3];
         bool finite = true;
         for (int k = 0; k < 3; k++) {
@@ -527,8 +549,8 @@ void compute_console_rel(Anchor& a, const BodySnap& hull) {
     // from mast height; a cap would put the player inside a tall hull again (v0.6.1 check).
     double top = a.rel_p[1] + a.rel_R[1 * 3 + 1] * a.dims[1] * 0.5;
     int lo[3], hi[3];
-    if (vm_ok && read_ints(static_cast<const uint8_t*>(a.body) + 0xd50, lo, 3) &&
-        read_ints(static_cast<const uint8_t*>(a.body) + 0xd5c, hi, 3) && lo[0] <= a.voxel[0] && a.voxel[0] <= hi[0] &&
+    if (vm_ok && read_ints(static_cast<const uint8_t*>(a.body) + kBodyMin, lo, 3) &&
+        read_ints(static_cast<const uint8_t*>(a.body) + kBodyMax, hi, 3) && lo[0] <= a.voxel[0] && a.voxel[0] <= hi[0] &&
         lo[1] <= a.voxel[1] && a.voxel[1] <= hi[1] && lo[2] <= a.voxel[2] && a.voxel[2] <= hi[2] &&
         hi[1] - a.voxel[1] < 400) {
         double t[3], r = 0;
@@ -547,18 +569,26 @@ bool tile_def_ok(void* def) {
     return def && !strcmp(cls, ".?AUc_scene_tile_definition@@");
 }
 
+void retire_object(void* obj, bool console, const std::string& box);
+
 // Our box/console are only trusted while the hooks haven't cleared them AND they are still ours in a loaded tile.
 bool objects_alive(Anchor& a) {
     if (!a.obj || !a.def) return false;
     void* inst = nullptr;
     void* def = tile_loaded_def(g_scene, a.cx, a.cz, &inst);
-    if (!def) return false; // not loaded right now: unknown, try again (the tile destructor hook clears us if it goes)
+    if (!def) return false; // not loaded right now: unknown, try again (if it goes, the box destructor hook clears a.obj)
     if (def == a.def && ring_has(def, a.obj) && object_is(a.obj, g_vt_grid, 0x110, a.name.c_str())) {
-        if (a.con && !(ring_has(def, a.con, kConsoleRing) && object_is(a.con, g_vt_inter, 0x240, a.name.c_str()))) {
-            swlog("%s: console no longer in its tile; box kept", a.name.c_str());
-            a.con = nullptr; // (the box keeps working; returning puts the player at the box instead)
-        }
-        return true;
+        if (a.con && ring_has(def, a.con, kConsoleRing) && object_is(a.con, g_vt_inter, 0x240, a.name.c_str()))
+            return true;
+        // A box without its console is useless and dangerous: the server despawns the ship BEFORE it looks for the
+        // console (0x7e8d43 vs 0x7e9090) and without one sends no use_workbench, so no editor opens. Retire both
+        // (renamed: the server then finds no box by this name and refuses the Return) and rebuild.
+        swlog("%s: console no longer in its tile; box retired, will rebuild", a.name.c_str());
+        if (a.con && object_is(a.con, g_vt_inter, 0x240, a.name.c_str())) retire_object(a.con, true, a.name);
+        retire_object(a.obj, false, a.name);
+        a.obj = a.con = a.def = nullptr;
+        a.links_ok = false;
+        return false;
     }
     swlog("%s: box no longer in tile (%d, %d); will rebuild", a.name.c_str(), a.cx, a.cz);
     a.obj = a.con = a.def = nullptr;
@@ -616,6 +646,54 @@ struct Sources {
     void* con = nullptr;
 };
 
+// Can a Return into our box open the editor? The server despawns the ship, then needs our console (in the box's
+// tile's console ring, target = box name, +0x26c == 2) to send use_workbench; the client then looks the box up by id
+// in the tile under the console's teleport point, and any other object with that id comes first (the client returns
+// silently, ship lost). So: tile still loaded, console live, its point in the box's cell, and the game's id lookup
+// returns our box. Logs when the answer changes (always when force_log). The id part is skipped if the lookup wasn't
+// found (logged once at setup).
+bool box_findable(Anchor& a, const char* where, bool force_log = false) {
+    if (!a.obj || !a.def) return false;
+    const char* why = nullptr;
+    void* inst = nullptr;
+    double cm[16], x = 0, z = 0;
+    int type = 0;
+    uint32_t id = 0;
+    void* hit = nullptr;
+    if (tile_loaded_def(g_scene, a.cx, a.cz, &inst) != a.def) {
+        why = "its tile is not the loaded one";
+    } else if (!a.con || !ring_has(a.def, a.con, kConsoleRing) || !object_is(a.con, g_vt_inter, 0x240, a.name.c_str()) ||
+               !read_ints(static_cast<const uint8_t*>(a.con) + 0x26c, &type, 1) || type != 2) {
+        why = "no working console in its tile";
+    } else if (!read_doubles(static_cast<const uint8_t*>(a.con) + 8, cm, 16) || !console_return_xz(a.con, cm, &x, &z) ||
+               cell_of(x) != a.cx || cell_of(z) != a.cz) {
+        why = "the console's return point is in another tile";
+    } else if (g_fns.find_by_id) {
+        bool ok = false;
+        if ((id = object_id(a.obj)) == 0) why = "box id unreadable";
+        else if (hit = lookup_object_id(g_fns, a.def, id, &ok), !ok) why = "lookup faulted";
+        else if (hit != a.obj) why = "ANOTHER OBJECT HAS THIS ID";
+    }
+    if (force_log || id != a.chk_id || hit != a.chk_hit || a.def != a.chk_def || why != a.chk_why) {
+        swlog("%s: %s: box id %u in tile (%d, %d), lookup -> %p (vt %llx), ours %p: %s%s", a.name.c_str(), where, id,
+              a.cx, a.cz, hit, static_cast<unsigned long long>(hit ? peek_qword(hit) - game_base() : 0), a.obj,
+              why ? why : "ok", why ? "; the ship is not linked to this box" : "");
+        a.chk_id = id, a.chk_hit = hit, a.chk_def = a.def, a.chk_why = why;
+    }
+    return !why;
+}
+
+// The vehicle back on its original workbench (gated) while our box can't be used; false if the original is unknown.
+bool link_original(Anchor& a, int vid) {
+    const Orig* o = orig_of(a.name);
+    if (!o || !set_vehicle_links(g_fns, g_scene, vid, o->rec_name.c_str(), o->rec_pos, o->grp_name.c_str(), o->grp_pos)) {
+        swlog("%s: vehicle %d stays linked to this box (original workbench unknown)", a.name.c_str(), vid);
+        return false;
+    }
+    a.gated = true, a.links_ok = false;
+    return true;
+}
+
 bool create_objects(Anchor& a, const double* m, const Sources& src) {
     const int cx = cell_of(m[12]), cz = cell_of(m[14]);
     void* inst = nullptr;
@@ -625,24 +703,47 @@ bool create_objects(Anchor& a, const double* m, const Sources& src) {
         g_need_sources = true; // the only failure that a fresh source scan can fix
         return false;
     }
-    void* obj = clone_grid(g_fns, src.grid, a.name.c_str());
-    if (!obj) return false;
-    // Size before the ring, so the game never sees the copy's original size.
-    if (!poke_size(obj, a.dims) || !poke_matrix(obj, m) || !ring_append(g_fns, def, obj)) {
-        destroy_object(obj); // never in a ring: nothing in the game can know it yet
+    if (!src.con || peek_qword(src.con) != g_vt_inter || !console_source_ok(src.con)) {
+        // No box without its console: the server despawns a returning ship before it looks for the console, and
+        // without one no editor opens (0x7e86c0).
+        g_need_sources = true;
         return false;
     }
-    void* con = nullptr;
-    if (src.con && peek_qword(src.con) == g_vt_inter && console_source_ok(src.con))
-        con = clone_console(g_fns, src.con, (a.name + "_console").c_str(), a.name.c_str(), obj);
-    if (con) {
-        if (!poke_matrix(con, m) || !ring_append(g_fns, def, con, kConsoleRing)) {
-            destroy_object(con); // never in a ring
-            con = nullptr;
-        }
+    void* obj = clone_grid(g_fns, src.grid, a.name.c_str());
+    if (!obj) return false;
+    void* con = clone_console(g_fns, src.con, (a.name + "_console").c_str(), a.name.c_str(), obj);
+    if (!con) {
+        destroy_object(obj); // never in a ring
+        return false;
+    }
+    // Size, poses and ids before the rings, so the game never sees the copies' originals: a fresh id from THIS tile's
+    // counter each, so the game's id lookup finds the copy and not whatever object of this tile has the source's id.
+    // The console's return point is kept inside this tile (the client searches the tile under it).
+    const uint32_t src_id = object_id(obj), con_src_id = object_id(con);
+    uint32_t id = 0, con_id = 0;
+    double cm[16];
+    memcpy(cm, m, sizeof cm);
+    clamp_console_cell(con, cm, cx, cz);
+    if (!poke_size(obj, a.dims) || !poke_matrix(obj, m) || !poke_matrix(con, cm) || (id = next_object_id(def)) == 0 ||
+        !object_set_id(obj, id) || (con_id = next_object_id(def)) == 0 || !object_set_id(con, con_id) ||
+        !ring_append(g_fns, def, obj)) {
+        destroy_object(con); // neither is in a ring: nothing in the game can know them (used ids only leave a gap)
+        destroy_object(obj);
+        return false;
+    }
+    if (!ring_append(g_fns, def, con, kConsoleRing)) {
+        // Same game-thread tick as the box's append: no game code has run since, so taking the box out again and
+        // freeing it is as safe as never adding it.
+        destroy_object(con);
+        if (ring_remove(def, obj)) destroy_object(obj);
+        else retire_object(obj, false, a.name);
+        swlog("%s: couldn't add the console; box dropped", a.name.c_str());
+        return false;
     }
     a.obj = obj, a.con = con, a.def = def, a.cx = cx, a.cz = cz;
-    swlog("%s: box %p + console %p in tile (%d, %d)", a.name.c_str(), obj, con, cx, cz);
+    swlog("%s: box %p (id %u -> %u) + console %p (id %u -> %u) in tile (%d, %d)", a.name.c_str(), obj, src_id, id, con,
+          con_src_id, con_id, cx, cz);
+    box_findable(a, "created", true);
     return true;
 }
 
@@ -652,26 +753,57 @@ void migrate(Anchor& a) {
     void* inst = nullptr;
     void* def = tile_loaded_def(g_scene, cx, cz, &inst);
     if (!tile_def_ok(def)) return; // stay in the old tile until the new one is loaded
+    // Ids are only unique within one tile: each object takes a fresh one from the new tile's counter before it goes
+    // into that tile's ring, and gets its old one back if it has to go back (the new tile's counter keeps a gap).
+    const uint32_t old_id = object_id(a.obj);
     if (!ring_remove(a.def, a.obj)) return;
-    if (!ring_append(g_fns, def, a.obj)) {
+    uint32_t id = next_object_id(def);
+    if (!id || !object_set_id(a.obj, id) || !ring_append(g_fns, def, a.obj)) {
+        object_set_id(a.obj, old_id);
         ring_append(g_fns, a.def, a.obj);
         return;
     }
-    if (a.con && ring_remove(a.def, a.con, kConsoleRing) && !ring_append(g_fns, def, a.con, kConsoleRing)) {
-        ring_append(g_fns, a.def, a.con, kConsoleRing); // back where it was, inert
-        retire_object(a.con, true, a.name);
-        a.con = nullptr;
+    // The console must follow (a box without it loses the ship on a Return): if it can't, the box goes back too.
+    const uint32_t con_old = object_id(a.con);
+    uint32_t con_id = 0;
+    const bool con_out = a.con && ring_remove(a.def, a.con, kConsoleRing);
+    if (!con_out || (con_id = next_object_id(def)) == 0 || !object_set_id(a.con, con_id) ||
+        !ring_append(g_fns, def, a.con, kConsoleRing)) {
+        if (con_out) {
+            object_set_id(a.con, con_old);
+            ring_append(g_fns, a.def, a.con, kConsoleRing);
+        }
+        ring_remove(def, a.obj);
+        object_set_id(a.obj, old_id);
+        ring_append(g_fns, a.def, a.obj); // (if anything here failed, objects_alive retires and rebuilds)
+        swlog("%s: console couldn't move to tile (%d, %d); box stays in (%d, %d)", a.name.c_str(), cx, cz, a.cx, a.cz);
+        return;
     }
-    swlog("%s: moved to tile (%d, %d)", a.name.c_str(), cx, cz);
+    // Its return point into the new tile now (update_anchor re-places it from the hull later this tick).
+    double cm[16];
+    if (read_doubles(static_cast<const uint8_t*>(a.con) + 8, cm, 16)) {
+        clamp_console_cell(a.con, cm, cx, cz);
+        poke_matrix(a.con, cm);
+    }
+    swlog("%s: moved to tile (%d, %d): box id %u -> %u, console id %u -> %u", a.name.c_str(), cx, cz, old_id, id,
+          con_old, con_id);
     a.def = def, a.cx = cx, a.cz = cz;
     // The links' position picks the tile the game searches for our box: keep it in the new tile (retried by scans).
     // Gated ships point at their original workbench; linking at the block uses the box's current position.
+    if (!box_findable(a, "moved", true)) {
+        // Unknown original: the links keep the old tile's position, where the server finds no box by this name.
+        if (!a.gated && !link_original(a, a.vid)) a.links_ok = false;
+        return;
+    }
     if (!a.gated)
         a.links_ok = set_vehicle_links(g_fns, g_scene, a.vid, a.name.c_str(), a.box + 12, a.name.c_str(), a.box + 12);
 }
 
 // ---- workbench links ----
-bool bind_links(const Anchor& a, int vid, const double* pos) {
+// Only to a box the game's id lookup finds (box_findable): a Return into any other would despawn the ship with no
+// editor opening.
+bool bind_links(Anchor& a, int vid, const double* pos) {
+    if (!box_findable(a, "link")) return false;
     return set_vehicle_links(g_fns, g_scene, vid, a.name.c_str(), pos, a.name.c_str(), pos);
 }
 
@@ -807,16 +939,16 @@ void adopt(const BlockHit& h, const Sources& src, const BodySnap& hull) {
     swlog("%s: the Ship Workbench block is a %s", a.name.c_str(), cls);
 }
 
-// Box fitted to the ship: centred on the main hull's voxel bounds (vehicle body +0xd50 min / +0xd5c max, ints, found
+// Box fitted to the ship: centred on the main hull's voxel bounds (vehicle body +kBodyMin / +kBodyMax, ints, found
 // 2026-11-22), heading from the vehicle grid's z axis (yaw only, level), size = bounds + g_margin on every side.
 // False (caller falls back to box_at_hull and the default size) if anything looks wrong.
 double g_margin = 2.0;
 bool fit_box(const void* body, const int* block_voxel, const BodySnap& hull, double* m, float* dims) {
     double vm[16];
     int lo[3], hi[3];
-    if (!body || !read_doubles(static_cast<const uint8_t*>(body) + 0xc40, vm, 16) || std::fabs(vm[15] - 1) > 1e-6 ||
-        !read_ints(static_cast<const uint8_t*>(body) + 0xd50, lo, 3) ||
-        !read_ints(static_cast<const uint8_t*>(body) + 0xd5c, hi, 3))
+    if (!body || !read_doubles(static_cast<const uint8_t*>(body) + kBodyGrid, vm, 16) || std::fabs(vm[15] - 1) > 1e-6 ||
+        !read_ints(static_cast<const uint8_t*>(body) + kBodyMin, lo, 3) ||
+        !read_ints(static_cast<const uint8_t*>(body) + kBodyMax, hi, 3))
         return false;
     for (int k = 0; k < 16; k++)
         if (!std::isfinite(vm[k])) return false;
@@ -911,6 +1043,15 @@ void reattach(Anchor& a, const BlockHit& h, const Sources& src, const BodySnap& 
             a.gated = false; // the respawn names our box (the game wrote it)
             swlog("%s: vehicle %d -> %d (respawn)", a.name.c_str(), a.vid, h.vid);
         }
+        // A Return into the box wouldn't open the editor: the ship goes to its original workbench instead (gated;
+        // the gate tries our box again when someone stands at the block). With no original known the ship must not
+        // stay linked to it: retire the box (renamed, the server finds no box by this name and refuses the Return)
+        // and build a new one, with fresh ids, no sooner than 30 s from now.
+        if (!a.links_ok && a.obj && !box_findable(a, "link") && !link_original(a, h.vid) && retire_objects(a)) {
+            a.retry_tick = ++a.drops >= 3 ? UINT64_MAX : g_ticks + 1800;
+            swlog("%s: box retired; %s", a.name.c_str(), a.drops >= 3 ? "3 in a row, no new one for this ship" : "a new one in 30 s");
+        }
+        if (a.links_ok) a.drops = 0, a.retry_tick = 0;
     }
     a.vid = h.vid, a.rb = h.rb, a.body = h.body;
     memcpy(a.voxel, h.voxel, sizeof a.voxel);
@@ -951,6 +1092,8 @@ constexpr double kBoxNear = 25; // someone this close to a frozen box may still 
 // the game offers Return To Workbench only there. Ships whose original is unknown stay linked.
 // Within this distance (x/z) of its home workbench a vehicle uses that workbench, never ours: 2026-11-22 a Return at
 // the base dock, with our area overlapping the dock's, removed the ship and never opened the editor (ship lost).
+// Root cause found 2026-12-09: the copy kept its source's object id, which in a busy tile belongs to another object
+// (see create_objects / box_findable). Fixed in 0.7.2; this guard stays until that is confirmed in game.
 constexpr double kHomeRange = 300;
 
 void gate(Anchor& a, const BodySnap& b) {
@@ -1005,7 +1148,7 @@ void on_scan_done() {
     if (s.grid_src) g_last_src = Sources{s.grid_src, s.con_src}, g_last_src_epoch = s.epoch;
     Sources src = g_last_src;
     if (g_last_src_epoch != g_free_epoch.load()) src = g_last_src = Sources{}; // one of them was freed
-    if (src.grid) g_need_sources = false;
+    if (src.grid && src.con) g_need_sources = false;
     if (s.scene && s.scene != g_scene) {
         if (g_scene) forget_world("a different live scene");
         g_scene = s.scene, g_scene_world = s.world;
@@ -1032,8 +1175,9 @@ void on_scan_done() {
                 reattach(*a, h, src, hull);
                 continue;
             }
-            if (a->st == AState::frozen || a->rb != h.rb || !a->obj || (!a->links_ok && !a->gated))
-                reattach(*a, h, src, hull);
+            const bool frozen = a->st == AState::frozen;
+            if (!frozen && a->rb == h.rb && g_ticks < a->retry_tick) continue; // a dropped box: rebuilt later
+            if (frozen || a->rb != h.rb || !a->obj || (!a->links_ok && !a->gated)) reattach(*a, h, src, hull);
             continue;
         }
         void* rec = find_record(g_scene, h.vid);
@@ -1168,6 +1312,7 @@ void update_anchor(Anchor& a, void* world) {
     if (a.con) {
         double cm[16];
         console_from(a, now, a.box, cm);
+        clamp_console_cell(a.con, cm, a.cx, a.cz);
         poke_matrix(a.con, cm);
     }
 }
@@ -1329,11 +1474,13 @@ bool setup() {
         g_margin = std::fmin(20.0, std::fmax(0.5, _wtof(margin.c_str())));
     static const uint8_t kNew[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xEB, 0x0F, 0x48, 0x8B, 0xCB, 0xE8,
                                    0, 0, 0, 0, 0x85, 0xC0, 0x74, 0x13, 0x48, 0x8B, 0xCB, 0xE8};
+    // Ring grow (rva 0x942a80 on 0x6b17ced0): the pattern runs up to its call of the aligned allocator (rva 0xa64ba4).
     static const uint8_t kGrow[] = {0x40, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0xF9, 0x8B, 0xF2, 0x3B, 0x51, 0x08,
                                     0x0F, 0x84, 0, 0, 0, 0, 0x48, 0x89, 0x6C, 0x24, 0x48, 0x85, 0xD2, 0x0F, 0x84, 0, 0,
-                                    0, 0, 0x8B, 0xCE, 0xBA, 0x10, 0x00, 0x00, 0x00, 0x48, 0xC1, 0xE1, 0x03};
+                                    0, 0, 0x48, 0x89, 0x5C, 0x24, 0x40, 0xBA, 0x10, 0x00, 0x00, 0x00, 0x8B, 0xDE, 0x48,
+                                    0xC1, 0xE3, 0x03, 0x48, 0x8B, 0xCB};
     const uintptr_t op_new = find_code(base, kNew, "xxxxxxxxxxxxxxx????xxxxxxxx");
-    const uintptr_t grow = find_code(base, kGrow, "xxxxxxxxxxxxxxxxx????xxxxxxxxx????xxxxxxxxxxx");
+    const uintptr_t grow = find_code(base, kGrow, "xxxxxxxxxxxxxxxxx????xxxxxxxxx????xxxxxxxxxxxxxxxxxxx");
     uintptr_t malloc_fn = 0, aligned = 0;
     if (op_new) malloc_fn = op_new + 0x1a + 5 + *reinterpret_cast<const int32_t*>(op_new + 0x1b);
     if (grow && *reinterpret_cast<const uint8_t*>(grow + sizeof kGrow) == 0xE8)
@@ -1343,12 +1490,24 @@ bool setup() {
     g_fns.c_malloc = reinterpret_cast<void* (*)(size_t)>(malloc_fn);
     g_fns.ring_grow = reinterpret_cast<void (*)(void*, uint32_t)>(grow);
     g_fns.aligned_alloc = reinterpret_cast<void* (*)(size_t, size_t)>(aligned);
-    g_ok = g_vt_sign && g_vt_rigid && g_vt_scene && g_vt_grid && g_vt_tdef && g_vt_inter && op_new && grow && aligned;
+    // Tile-object lookup by id (rva 0x5ca5d0 on 0x6b17ced0, 0x56adf0 on 0x6b0b0b98; pattern unique in both). Optional:
+    // without it boxes still get fresh ids, only the "does the game find our box" check is skipped.
+    static const uint8_t kFindId[] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x8b, 0x59, 0x20, 0x45,
+                                      0x33, 0xdb, 0x45, 0x8b, 0xd3, 0x44, 0x8b, 0xca};
+    const uintptr_t find_id = find_code(base, kFindId, "xxxxxxxxxxxxxxxxx");
+    g_fns.find_by_id = reinterpret_cast<void* (*)(void*, uint32_t)>(find_id);
+    if (!find_id) swlog("tile-object id lookup not found; the box id check is off (boxes still get fresh ids)");
+    const bool build_ok = game_build() == kGameBuild;
+    if (!build_ok)
+        swlog("game build %08x, this version was made for %08x (struct offsets may have moved); staying off",
+              game_build(), kGameBuild);
+    g_ok = build_ok && g_vt_sign && g_vt_rigid && g_vt_scene && g_vt_grid && g_vt_tdef && g_vt_inter && op_new && grow &&
+           aligned;
     auto rva = [base](uintptr_t a) { return static_cast<unsigned long long>(a ? a - base : 0); };
     swlog("lookups (rva): sign %llx rigid %llx scene %llx grid %llx tiledef %llx console %llx new %llx grow %llx "
-          "aligned %llx (%lu ms) -> %s",
+          "aligned %llx find-id %llx (%lu ms) -> %s",
           rva(g_vt_sign), rva(g_vt_rigid), rva(g_vt_scene), rva(g_vt_grid), rva(g_vt_tdef), rva(g_vt_inter), rva(op_new),
-          rva(grow), rva(aligned), static_cast<unsigned long>(GetTickCount() - t0), g_ok ? "ON" : "OFF");
+          rva(grow), rva(aligned), rva(find_id), static_cast<unsigned long>(GetTickCount() - t0), g_ok ? "ON" : "OFF");
     load_origs();
     swml_handle handle = 0;
     const bool ok = swml2::on("swml.loop.begin", tick, nullptr, handle) == SWML_OK;

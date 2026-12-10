@@ -1,7 +1,20 @@
 #pragma once
 // A workbench box of our own: a copy of a game edit_grid object added to the loaded tile under a ship.
-// Layout facts (build 0x6ae31989): reference-vehicle-workbench-link in the vault.
+// Layout facts: reference-vehicle-workbench-link in the vault (found on build 0x6ae31989; offsets below checked
+// against game build PE 0x6b17ced0, v1.15.28).
+#include <cstddef>
 #include <cstdint>
+
+// Struct offsets that moved in build 0x6b17ced0 (old values from 0x6b0b0b98 in brackets).
+// c_scene: vehicle record table [0x4990] (its ring is at +0x320 inside it) and tile table [0x6478].
+constexpr size_t kSceneRecords = 0x4a28, kSceneTiles = 0x6510;
+// Vehicle body (block component +0x28): every field from ~0x220 up moved by -0x58.
+constexpr size_t kBodyLink = 0x208;    // [0x260] the physics wrapper's +0xc0 points here
+constexpr size_t kBodyVid = 0x20c;     // [0x264] vehicle id
+constexpr size_t kBodyWrapper = 0x6c0; // [0x718] mm_physics_scene_object_compound_shape* (null on the client copy)
+constexpr size_t kBodyGrid = 0xbe8;    // [0xc40] grid transform, column-major 4x4 double
+constexpr size_t kBodyMin = 0xcf8;     // [0xd50] main-hull voxel min, int3
+constexpr size_t kBodyMax = 0xd04;     // [0xd5c] main-hull voxel max, int3
 
 struct GameFns {
     uintptr_t base = 0;
@@ -10,7 +23,23 @@ struct GameFns {
     // The game's aligned allocator (header before the block): strings and arrays, freed by the destructors' free.
     void* (*aligned_alloc)(size_t size, size_t align) = nullptr;
     void (*ring_grow)(void* ring, uint32_t cap) = nullptr;
+    // The game's tile-object lookup by numeric id (rva 0x5ca5d0 on 0x6b17ced0): the first object in the definition's
+    // rings whose +0x120 == id, no type check, null if none. Read-only. The client's use_workbench handler and the
+    // server's spawn-from-editor handler find the workbench box with it. Null if the pattern wasn't found.
+    void* (*find_by_id)(void* def, uint32_t id) = nullptr;
 };
+
+// Tile objects carry a numeric id at +0x120, unique within one tile definition: the game numbers them 1..N after
+// loading (renumber rva 0x5cab80: def+0x08 = 0, then obj+0x120 = ++def+0x08 over all rings) and its own creators take
+// ++def+0x08 too. A copy keeps its source's id, which in another tile is some other object's (2026-12-09: Return in
+// the home tile despawned the ship and never opened the editor). Our copies take a fresh id the same way.
+constexpr size_t kObjId = 0x120, kDefIdCounter = 0x08;
+uint32_t object_id(const void* obj); // 0 if unreadable
+bool object_set_id(void* obj, uint32_t id);
+// ++(def+0x08), written back; 0 on fault.
+uint32_t next_object_id(void* def);
+// g.find_by_id(def, id), SEH-guarded. ok = false if it couldn't be called (not resolved, or faulted).
+void* lookup_object_id(const GameFns& g, void* def, uint32_t id, bool* ok);
 
 // First heap object whose vtable is vt (8-aligned qword scan), or null.
 void* find_object(uintptr_t vt);
@@ -34,7 +63,7 @@ void* find_console_source(uintptr_t vt_interactable);
 // Copy a console with its own buffers: id name, target box name, +0x250 = target box object.
 void* clone_console(const GameFns& g, const void* src, const char* name, const char* target, void* target_obj);
 void destroy_object(void* obj); // virtual destructor with delete
-// The per-vehicle workbench record (rec+4 == vehicle id) in c_scene+0x4990, or null.
+// The per-vehicle workbench record (rec+4 == vehicle id) in the c_scene record table (kSceneRecords), or null.
 void* find_record(void* scene, int vehicle_id);
 bool record_set(void* rec, const char* name, const double pos[3]);
 bool record_read(void* rec, char* name, int size, double pos[3]);
@@ -76,7 +105,7 @@ int rename_links(const GameFns& g, void* scene, const char* from, const char* to
                  void (*on_vid)(int vid, void* ctx), void* ctx);
 // Our clone check: vtable vt and the {ptr,len} string at name_off equals name.
 bool object_is(const void* obj, uintptr_t vt, size_t name_off, const char* name);
-// rb -> wrapper (+0x1f8) -> vehicle body (+0xc0 points at body+0x260) and body+0x264 == vid: the chain still holds.
+// rb -> wrapper (+0x1f8) -> vehicle body (+0xc0 points at body+kBodyLink) and body+kBodyVid == vid: the chain still holds.
 bool chain_ok(const void* rb, const void* body, int vid);
 // Like find_scene, but every id in vids must be in the scene's vehicle ring.
 void* find_scene_all(uintptr_t vt, const int* vids, int n);

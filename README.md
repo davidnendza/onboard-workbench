@@ -44,8 +44,9 @@ Change these on the mod's Settings tab in the SWML window. The value shown is th
 - The ship respawns exactly where it was. Close to shore, part of it can end up in the ground.
 - After a respawn you land just above the ship's highest point. With a tall mast, that is a drop onto the deck.
 - Fast Spawn older than 1.9.1 can drop turrets and other parts on pivots at respawn; update it.
-- The mod finds everything in the game by name and code pattern. If a game update moves something it needs, it turns
-  itself off and says so on the Mods tab, instead of risking your saves.
+- Made for Stormworks v1.15.28 (game exe build 0x6b17ced0). The mod finds the game's code by name and code pattern,
+  but the layout of the game's data it reads is checked per game version: after a game update it turns itself off and
+  says so on the Mods tab until a new version is out, instead of risking your saves.
 
 ## Existing worlds
 
@@ -55,8 +56,8 @@ game closed and a backup made.
 
 ## Building from source
 
-- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK). `gen/` holds empty stand-ins
-  for SWML's per-build headers, because the mod looks everything up at run time instead of using fixed addresses.
+- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.0 or later). The mod finds functions at run time (names, code patterns) instead of through SWML's
+  address tables; its data-layout offsets are in `src/anchor.h` and `src/setup.cpp`.
 - `game/`: the Onboard Workbench block (definition and model), installed by SWML as the mod's game data.
 - `build.bat`: set `SWML_SDK_DIR` to the SDK folder and `VCVARS` to your `vcvars64.bat`; needs CMake and Ninja.
 - `tools/package.py`: builds the release zip in `dist/` (`--install` also installs it locally).

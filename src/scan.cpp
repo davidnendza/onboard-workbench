@@ -166,13 +166,13 @@ int blocks_one(uintptr_t base, size_t size, const uintptr_t* vts, int nvts, uint
                     continue;
                 const uint8_t* body = *reinterpret_cast<uint8_t* const*>(c + 0x28);
                 if (!body) continue;
-                const uint8_t* wrap = *reinterpret_cast<uint8_t* const*>(body + 0x718);
+                const uint8_t* wrap = *reinterpret_cast<uint8_t* const*>(body + kBodyWrapper);
                 if (!wrap) continue; // the client copy of the vehicle, or a ship too far away to simulate
                 const uint8_t* rb = *reinterpret_cast<uint8_t* const*>(wrap + 0xb8);
                 if (!rb || *reinterpret_cast<const uintptr_t*>(rb) != vt_rb) continue;
                 BlockHit& h = out[n++];
                 h.comp = c, h.rb = rb;
-                h.vid = *reinterpret_cast<const int*>(body + 0x264);
+                h.vid = *reinterpret_cast<const int*>(body + kBodyVid);
                 h.body = body;
                 h.vt = q[i];
                 for (int k = 0; k < 3; k++) {

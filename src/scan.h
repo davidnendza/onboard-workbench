@@ -26,15 +26,16 @@ int read_bodies(const void* world, BodySnap* out, int room);
 int watch_body(const void* world, const void* ref, BodySnap* out);
 
 // A placed Ship Workbench block (definition id "refit_ship_workbench") on a vehicle that has physics.
-// Chain (build 0x6ae31989, reference-vehicle-component-memory): sign component +0x58 definition (+0x288 id string
-// {ptr, u32 len}), +0x28 vehicle body, body +0x718 physics wrapper, wrapper +0xb8 btRigidBody; +0x18 voxel ints.
+// Chain (found on build 0x6ae31989, reference-vehicle-component-memory; checked on 0x6b17ced0): component +0x58
+// definition (+0x288 id string {ptr, u32 len}), +0x28 vehicle body, body +kBodyWrapper physics wrapper, wrapper +0xb8
+// btRigidBody; +0x18 voxel ints.
 struct BlockHit {
     const void* comp;
     const void* rb;
     int voxel[3];
     double pos[3]; // rigid body origin at scan time
-    int vid;       // vehicle id (vehicle body +0x264)
-    const void* body; // the vehicle body (block +0x28); +0xc40 = its grid transform (column-major 4x4)
+    int vid;       // vehicle id (vehicle body +kBodyVid)
+    const void* body; // the vehicle body (block +0x28); +kBodyGrid = its grid transform (column-major 4x4)
     uintptr_t vt;     // the component's vtable (which class the part type made)
 };
 // Pose of a rigid body (basis rows, origin); false if unreadable.
