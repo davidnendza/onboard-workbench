@@ -18,7 +18,7 @@
 // before the tile definition goes; a.def is only ever used while a.obj is set. Scans carry the world generation
 // and an object-free counter; stale results are thrown away. Game objects are touched only on the game thread in
 // tick(), only while physics is stepping, and only after an identity check (vtable + our name).
-// Layout facts (checked on game build PE 0x6b17ced0, v1.15.28): reference-vehicle-workbench-link,
+// Layout facts (checked on game build PE 0x6b17ced0, v1.15.28, and again on 0x6b1c07cc, 2026-12-11): reference-vehicle-workbench-link,
 // reference-vehicle-component-memory, reference-native-game-memory-mod-safety in the vault.
 #include <algorithm>
 #include "game.h"
@@ -52,7 +52,8 @@ uint64_t g_gen = 1;                          // world generation, bumped when th
 std::atomic<uint64_t> g_free_epoch{0};       // bumped whenever a box or console object is destroyed
 
 // ---- physics hook: heartbeat only ----
-// btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), build 0x6b17ced0 (0x136200 on 0x6b0b0b98).
+// btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), builds 0x6b17ced0 and 0x6b1c07cc (0x136200 on
+// 0x6b0b0b98).
 constexpr uintptr_t kIntegrateRva = 0x13e4d0;
 constexpr uint8_t kIntegratePrologue[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48,
                                           0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x4c};
@@ -105,8 +106,8 @@ constexpr size_t kSceneInApp = 0x12060, kAppCurrentState = 0x2f0;
 GameFns g_fns;
 bool g_ok = false;
 // The fixed struct offsets (anchor.h, kSceneInApp, kAppCurrentState) were checked against this exe build only
-// (Stormworks v1.15.28). Any other build: the mod stays off instead of writing through offsets that may have moved.
-constexpr uint32_t kGameBuild = 0x6b17ced0;
+// (0x6b1c07cc, the 2026-12-11 update; same code layout as v1.15.28 = 0x6b17ced0). Any other build: the mod stays off instead of writing through offsets that may have moved.
+constexpr uint32_t kGameBuild = 0x6b1c07cc;
 constexpr char kBlockId[] = "onboard_workbench"; // the part's definition id (game/data/definitions/<id>.xml)
 constexpr char kNamePrefix[] = "refit_";
 constexpr int kMaxAnchors = 16;

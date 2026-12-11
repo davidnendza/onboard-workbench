@@ -1,7 +1,7 @@
 #pragma once
 // A workbench box of our own: a copy of a game edit_grid object added to the loaded tile under a ship.
 // Layout facts: reference-vehicle-workbench-link in the vault (found on build 0x6ae31989; offsets below checked
-// against game build PE 0x6b17ced0, v1.15.28).
+// against game build PE 0x6b17ced0, v1.15.28, and unchanged on 0x6b1c07cc, the 2026-12-11 update).
 #include <cstddef>
 #include <cstdint>
 

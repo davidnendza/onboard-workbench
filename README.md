@@ -45,7 +45,7 @@ Change these on the mod's Settings tab in the SWML window. The value shown is th
 - The ship respawns exactly where it was. Close to shore, part of it can end up in the ground.
 - After a respawn you land just above the ship's highest point. With a tall mast, that is a drop onto the deck.
 - Fast Spawn older than 1.9.1 can drop turrets and other parts on pivots at respawn; update it.
-- Made for Stormworks v1.15.28 (game exe build 0x6b17ced0). The mod finds the game's code by name and code pattern,
+- Made for the Stormworks update of 2026-12-11 (game exe build 0x6b1c07cc; 1.15.28 was 0x6b17ced0). The mod finds the game's code by name and code pattern,
   but the layout of the game's data it reads is checked per game version: after a game update it turns itself off and
   says so on the Mods tab until a new version is out, instead of risking your saves.
 
