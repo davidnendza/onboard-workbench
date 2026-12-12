@@ -1,7 +1,8 @@
 #pragma once
 // A workbench box of our own: a copy of a game edit_grid object added to the loaded tile under a ship.
 // Layout facts: reference-vehicle-workbench-link in the vault (found on build 0x6ae31989; offsets below checked
-// against game build PE 0x6b17ced0, v1.15.28, and unchanged on 0x6b1c07cc, the 2026-12-11 update).
+// against game build PE 0x6b17ced0, v1.15.28, and unchanged on 0x6b1c07cc (1.15.29) and 0x6b1d3ac3 (1.15.32, the
+// 2026-12-12 update).
 #include <cstddef>
 #include <cstdint>
 
@@ -23,14 +24,14 @@ struct GameFns {
     // The game's aligned allocator (header before the block): strings and arrays, freed by the destructors' free.
     void* (*aligned_alloc)(size_t size, size_t align) = nullptr;
     void (*ring_grow)(void* ring, uint32_t cap) = nullptr;
-    // The game's tile-object lookup by numeric id (rva 0x5ca5d0 on 0x6b17ced0): the first object in the definition's
+    // The game's tile-object lookup by numeric id (rva 0x5cb810 on 0x6b1d3ac3, 0x5ca5d0 on 0x6b17ced0): the first object in the definition's
     // rings whose +0x120 == id, no type check, null if none. Read-only. The client's use_workbench handler and the
     // server's spawn-from-editor handler find the workbench box with it. Null if the pattern wasn't found.
     void* (*find_by_id)(void* def, uint32_t id) = nullptr;
 };
 
 // Tile objects carry a numeric id at +0x120, unique within one tile definition: the game numbers them 1..N after
-// loading (renumber rva 0x5cab80: def+0x08 = 0, then obj+0x120 = ++def+0x08 over all rings) and its own creators take
+// loading (renumber rva 0x5cbdc0, 0x5cab80 before 1.15.32: def+0x08 = 0, then obj+0x120 = ++def+0x08 over all rings) and its own creators take
 // ++def+0x08 too. A copy keeps its source's id, which in another tile is some other object's (2026-12-09: Return in
 // the home tile despawned the ship and never opened the editor). Our copies take a fresh id the same way.
 constexpr size_t kObjId = 0x120, kDefIdCounter = 0x08;

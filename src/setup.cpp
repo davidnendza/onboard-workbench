@@ -18,7 +18,8 @@
 // before the tile definition goes; a.def is only ever used while a.obj is set. Scans carry the world generation
 // and an object-free counter; stale results are thrown away. Game objects are touched only on the game thread in
 // tick(), only while physics is stepping, and only after an identity check (vtable + our name).
-// Layout facts (checked on game build PE 0x6b17ced0, v1.15.28, and again on 0x6b1c07cc, 2026-12-11): reference-vehicle-workbench-link,
+// Layout facts (checked on game build PE 0x6b17ced0, v1.15.28, again on 0x6b1c07cc, 2026-12-11, and on 0x6b1d3ac3,
+// v1.15.32, 2026-12-12): reference-vehicle-workbench-link,
 // reference-vehicle-component-memory, reference-native-game-memory-mod-safety in the vault.
 #include <algorithm>
 #include "game.h"
@@ -52,8 +53,8 @@ uint64_t g_gen = 1;                          // world generation, bumped when th
 std::atomic<uint64_t> g_free_epoch{0};       // bumped whenever a box or console object is destroyed
 
 // ---- physics hook: heartbeat only ----
-// btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), builds 0x6b17ced0 and 0x6b1c07cc (0x136200 on
-// 0x6b0b0b98).
+// btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), builds 0x6b17ced0, 0x6b1c07cc and 0x6b1d3ac3
+// (0x136200 on 0x6b0b0b98).
 constexpr uintptr_t kIntegrateRva = 0x13e4d0;
 constexpr uint8_t kIntegratePrologue[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48,
                                           0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x4c};
@@ -100,14 +101,15 @@ const char* const kCompClasses[] = {"base", "basic", "basic_dynamic", "block", "
 uintptr_t g_vt_char = 0; // c_scene_object_character: +0x08 world matrix, translation at +0x68
 // Game states (c_application_state_game +kAppCurrentState = the current one; confirmed 2026-11-19: simulation ->
 // vehicle_editor while the workbench editor is open). c_scene is embedded in the application state at +kSceneInApp.
-// Build 0x6b17ced0: both moved by -0x60 (were 0x350 and 0x120c0 on 0x6b0b0b98).
+// Build 0x6b17ced0: both moved by -0x60 (were 0x350 and 0x120c0 on 0x6b0b0b98); unchanged on 0x6b1d3ac3.
 uintptr_t g_vt_app = 0, g_vt_sim = 0;
 constexpr size_t kSceneInApp = 0x12060, kAppCurrentState = 0x2f0;
 GameFns g_fns;
 bool g_ok = false;
 // The fixed struct offsets (anchor.h, kSceneInApp, kAppCurrentState) were checked against this exe build only
-// (0x6b1c07cc, the 2026-12-11 update; same code layout as v1.15.28 = 0x6b17ced0). Any other build: the mod stays off instead of writing through offsets that may have moved.
-constexpr uint32_t kGameBuild = 0x6b1c07cc;
+// (0x6b1d3ac3 = v1.15.32, the 2026-12-12 update; same data layout as 0x6b1c07cc and v1.15.28 = 0x6b17ced0, code moved).
+// Any other build: the mod stays off instead of writing through offsets that may have moved.
+constexpr uint32_t kGameBuild = 0x6b1d3ac3;
 constexpr char kBlockId[] = "onboard_workbench"; // the part's definition id (game/data/definitions/<id>.xml)
 constexpr char kNamePrefix[] = "refit_";
 constexpr int kMaxAnchors = 16;
@@ -294,7 +296,7 @@ void* __fastcall con_dtor(void* self, uint32_t flags) {
 }
 
 // Hook vtable slot `slot` of an RTTI class (its deleting destructor, found 2026-11-18: game state slot 0, edit_grid
-// slot 0 size 0x278, interactable slot 0 size 0x280; same code on build 0x6b17ced0).
+// slot 0 size 0x278, interactable slot 0 size 0x280; same code on builds 0x6b17ced0 and 0x6b1d3ac3).
 // No tile-definition hook: c_scene_tile_definition has only 3 virtual functions and no virtual destructor. The old
 // "slot 4" hook (up to v0.7.0) read past its vtable into the next class's (c_scene_object_logic_audio's deleting
 // destructor on 0x6b0b0b98, so it never fired for a tile); on 0x6b17ced0 that slot is not code at all.
@@ -308,9 +310,11 @@ bool hook_vslot(const char* cls, int slot, void* detour, void** original) {
     return hook_address(fn, detour, original);
 }
 bool install_app_hook() {
-    return hook_vslot(".?AVc_application_state_game@@", 0, reinterpret_cast<void*>(&app_state_dtor),
+    // The class is a struct (.?AU); the .?AV retry only runs if that fails (trying .?AV first logged a harmless
+    // "no vtable" line on every start).
+    return hook_vslot(".?AUc_application_state_game@@", 0, reinterpret_cast<void*>(&app_state_dtor),
                       reinterpret_cast<void**>(&g_app_dtor)) ||
-           hook_vslot(".?AUc_application_state_game@@", 0, reinterpret_cast<void*>(&app_state_dtor),
+           hook_vslot(".?AVc_application_state_game@@", 0, reinterpret_cast<void*>(&app_state_dtor),
                       reinterpret_cast<void**>(&g_app_dtor));
 }
 bool install_grid_hook() {
@@ -503,9 +507,9 @@ void console_from(const Anchor& a, const BodySnap& b, const double* box, double*
 
 int cell_of(double v) { return int(std::floor(v / 1000 + 0.5)); }
 
-// The point a Return teleports the player to, from the console's matrix cm (server 0x7e90ec on 0x6b17ced0): the
+// The point a Return teleports the player to, from the console's matrix cm (server 0x7ea2ec on 0x6b1d3ac3, 0x7e90ec on 0x6b17ced0): the
 // console origin plus h along the matrix's first column, h = float((+0x228 - +0x210) * 0.5) + 1. The client looks the
-// box up by id in the tile under this point (0x7de160: msg+0x18 -> cell), so it must lie in the box's cell. False if
+// box up by id in the tile under this point (0x7df3c0: msg+0x18 -> cell), so it must lie in the box's cell. False if
 // unreadable or absurd.
 bool console_return_xz(const void* con, const double* cm, double* x, double* z) {
     double e[4];
@@ -582,7 +586,7 @@ bool objects_alive(Anchor& a) {
         if (a.con && ring_has(def, a.con, kConsoleRing) && object_is(a.con, g_vt_inter, 0x240, a.name.c_str()))
             return true;
         // A box without its console is useless and dangerous: the server despawns the ship BEFORE it looks for the
-        // console (0x7e8d43 vs 0x7e9090) and without one sends no use_workbench, so no editor opens. Retire both
+        // console (0x7e9f43 vs 0x7ea290) and without one sends no use_workbench, so no editor opens. Retire both
         // (renamed: the server then finds no box by this name and refuses the Return) and rebuild.
         swlog("%s: console no longer in its tile; box retired, will rebuild", a.name.c_str());
         if (a.con && object_is(a.con, g_vt_inter, 0x240, a.name.c_str())) retire_object(a.con, true, a.name);
@@ -706,7 +710,7 @@ bool create_objects(Anchor& a, const double* m, const Sources& src) {
     }
     if (!src.con || peek_qword(src.con) != g_vt_inter || !console_source_ok(src.con)) {
         // No box without its console: the server despawns a returning ship before it looks for the console, and
-        // without one no editor opens (0x7e86c0).
+        // without one no editor opens (0x7e98c0).
         g_need_sources = true;
         return false;
     }
@@ -1475,7 +1479,8 @@ bool setup() {
         g_margin = std::fmin(20.0, std::fmax(0.5, _wtof(margin.c_str())));
     static const uint8_t kNew[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xEB, 0x0F, 0x48, 0x8B, 0xCB, 0xE8,
                                    0, 0, 0, 0, 0x85, 0xC0, 0x74, 0x13, 0x48, 0x8B, 0xCB, 0xE8};
-    // Ring grow (rva 0x942a80 on 0x6b17ced0): the pattern runs up to its call of the aligned allocator (rva 0xa64ba4).
+    // Ring grow (rva 0x943d60 on 0x6b1d3ac3, 0x942a80 on 0x6b17ced0): the pattern runs up to its call of the aligned
+    // allocator (rva 0xa65e84; 0xa64ba4 on 0x6b17ced0).
     static const uint8_t kGrow[] = {0x40, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0xF9, 0x8B, 0xF2, 0x3B, 0x51, 0x08,
                                     0x0F, 0x84, 0, 0, 0, 0, 0x48, 0x89, 0x6C, 0x24, 0x48, 0x85, 0xD2, 0x0F, 0x84, 0, 0,
                                     0, 0, 0x48, 0x89, 0x5C, 0x24, 0x40, 0xBA, 0x10, 0x00, 0x00, 0x00, 0x8B, 0xDE, 0x48,
@@ -1491,7 +1496,8 @@ bool setup() {
     g_fns.c_malloc = reinterpret_cast<void* (*)(size_t)>(malloc_fn);
     g_fns.ring_grow = reinterpret_cast<void (*)(void*, uint32_t)>(grow);
     g_fns.aligned_alloc = reinterpret_cast<void* (*)(size_t, size_t)>(aligned);
-    // Tile-object lookup by id (rva 0x5ca5d0 on 0x6b17ced0, 0x56adf0 on 0x6b0b0b98; pattern unique in both). Optional:
+    // Tile-object lookup by id (rva 0x5cb810 on 0x6b1d3ac3, 0x5ca5d0 on 0x6b17ced0, 0x56adf0 on 0x6b0b0b98; pattern
+    // unique in all). Optional:
     // without it boxes still get fresh ids, only the "does the game find our box" check is skipped.
     static const uint8_t kFindId[] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x8b, 0x59, 0x20, 0x45,
                                       0x33, 0xdb, 0x45, 0x8b, 0xd3, 0x44, 0x8b, 0xca};
