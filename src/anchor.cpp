@@ -795,15 +795,17 @@ bool object_rename(const GameFns& g, void* obj, size_t off, const char* name) {
 
 int seh_filter(EXCEPTION_POINTERS* ep) {
     // A read that hits a guard page (some thread's stack growth) consumes the guard. Handle it like any other bad read,
-    // but put the guard back first so that thread's stack can still grow (review round 5).
+    // but put the guard back first so that thread's stack can still grow.
     const EXCEPTION_RECORD* r = ep ? ep->ExceptionRecord : nullptr;
     if (r && r->ExceptionCode == STATUS_GUARD_PAGE_VIOLATION && r->NumberParameters >= 2) {
-        // The kernel already dropped PAGE_GUARD; put it back on top of the page's real protection.
+        // The kernel already dropped PAGE_GUARD. Re-arm it only on a plain read/write page (a thread stack's guard
+        // page), always as exactly PAGE_READWRITE | PAGE_GUARD; any other page is left as it is.
         void* page = reinterpret_cast<void*>(r->ExceptionInformation[1]);
         MEMORY_BASIC_INFORMATION mi;
         DWORD old = 0;
-        if (VirtualQuery(page, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & PAGE_GUARD))
-            VirtualProtect(page, 1, mi.Protect | PAGE_GUARD, &old);
+        if (VirtualQuery(page, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & PAGE_GUARD) &&
+            (mi.Protect & 0xff) == PAGE_READWRITE)
+            VirtualProtect(page, 1, PAGE_READWRITE | PAGE_GUARD, &old);
     }
     return EXCEPTION_EXECUTE_HANDLER;
 }

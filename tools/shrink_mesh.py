@@ -1,6 +1,6 @@
 # shrink_mesh.py <in.mesh> <out.mesh> [size_m] : uniformly scale a Stormworks .mesh to fit a size_m cube (default
 # 0.24, one 0.25 m voxel minus a hair), centred on the block in x/z and standing on the block floor (y = -0.125).
-# Format (vault: part-editor-mod-xml): "mesh", u16 7, u16 1, u16 nverts, u16 19, u16 0; 28-byte vertices (f32 xyz,
+# Format (Stormworks .mesh): "mesh", u16 7, u16 1, u16 nverts, u16 19, u16 0; 28-byte vertices (f32 xyz,
 # u8 rgba, f32 normal); u32 nidx; u16 indices; u16 nsub, per submesh u32 start, u32 count, u32 flags, f32 bbox min/max,
 # u16 0, u16 namelen, name, f32 (1,1,1); u16 trailer. Normals are kept (uniform scale).
 import struct, sys

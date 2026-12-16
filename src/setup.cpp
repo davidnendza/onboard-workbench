@@ -11,7 +11,7 @@
 // in it carrying the same box name, which is how the mod finds it again.
 // The hotkey (F8) turns the whole thing off: links go back to the original workbench, the copies are removed.
 //
-// Lifetime (three review rounds, 2026-11-18): the game tells us when things die. Destructor hooks on the game state
+// Lifetime: the game tells us when things die. Destructor hooks on the game state
 // (world teardown) and edit_grid/interactable objects run BEFORE the memory is freed and, under the same lock as
 // tick(), clear every pointer we hold into it. A tile unload deletes our box and console through those same
 // destructors (the tile definition's destructor deletes every object in its rings), so a.obj/a.con are cleared
@@ -19,8 +19,8 @@
 // and an object-free counter; stale results are thrown away. Game objects are touched only on the game thread in
 // tick(), only while physics is stepping, and only after an identity check (vtable + our name).
 // Layout facts (checked on game build PE 0x6b17ced0, v1.15.28, again on 0x6b1c07cc, 2026-12-11, and on 0x6b1d3ac3,
-// v1.15.32, 2026-12-12): reference-vehicle-workbench-link,
-// reference-vehicle-component-memory, reference-native-game-memory-mod-safety in the vault.
+// v1.15.32, 2026-12-12): the vehicle record and group workbench links, the block -> vehicle body -> physics chain
+// (see scan.h), and the rules above for touching game memory safely.
 #include <algorithm>
 #include "game.h"
 #include "hooks.h"
@@ -161,8 +161,8 @@ struct Anchor {
 std::vector<Anchor> g_anchors;
 
 // The ship's links before we bound it, per box name. Box names are unique ("refit_" + 6 hex digits), so this map is
-// kept across worlds and game sessions in the mod's storage file origins.txt (review round 4/5: a save made while a
-// ship is bound must still be undoable later).
+// kept across worlds and game sessions in the mod's storage file origins.txt (a save made while a ship is bound
+// must still be undoable later).
 struct Orig {
     std::string rec_name, grp_name;
     double rec_pos[3], grp_pos[3];
@@ -183,7 +183,7 @@ void save_origs() {
                  o.rec_pos[0], o.rec_pos[1], o.rec_pos[2], o.grp_name.c_str(), o.grp_pos[0], o.grp_pos[1], o.grp_pos[2]);
         out += line;
     }
-    if (swml2::write(kOriginsFile, out.data(), out.size()) != SWML_OK) swlog("couldn't write origins.txt");
+    if (swml2::write(kOriginsFile, out.data(), static_cast<uint32_t>(out.size())) != SWML_OK) swlog("couldn't write origins.txt");
 }
 void load_origs() {
     std::vector<uint8_t> bytes;
@@ -509,7 +509,7 @@ int cell_of(double v) { return int(std::floor(v / 1000 + 0.5)); }
 
 // The point a Return teleports the player to, from the console's matrix cm (server 0x7ea2ec on 0x6b1d3ac3, 0x7e90ec on 0x6b17ced0): the
 // console origin plus h along the matrix's first column, h = float((+0x228 - +0x210) * 0.5) + 1. The client looks the
-// box up by id in the tile under this point (0x7df3c0: msg+0x18 -> cell), so it must lie in the box's cell. False if
+// box up by id in the tile under this point (msg+0x18 -> cell), so it must lie in the box's cell. False if
 // unreadable or absurd.
 bool console_return_xz(const void* con, const double* cm, double* x, double* z) {
     double e[4];
@@ -586,7 +586,7 @@ bool objects_alive(Anchor& a) {
         if (a.con && ring_has(def, a.con, kConsoleRing) && object_is(a.con, g_vt_inter, 0x240, a.name.c_str()))
             return true;
         // A box without its console is useless and dangerous: the server despawns the ship BEFORE it looks for the
-        // console (0x7e9f43 vs 0x7ea290) and without one sends no use_workbench, so no editor opens. Retire both
+        // console and without one sends no use_workbench, so no editor opens. Retire both
         // (renamed: the server then finds no box by this name and refuses the Return) and rebuild.
         swlog("%s: console no longer in its tile; box retired, will rebuild", a.name.c_str());
         if (a.con && object_is(a.con, g_vt_inter, 0x240, a.name.c_str())) retire_object(a.con, true, a.name);
@@ -600,7 +600,7 @@ bool objects_alive(Anchor& a) {
     return false;
 }
 
-// Make one of our objects inert instead of freeing it (review round 4): the game only ever frees workbench objects
+// Make one of our objects inert instead of freeing it (safety pass): the game only ever frees workbench objects
 // when their tile unloads, so it may still hold pointers to ours (editor, the console you're looking at). Renamed so
 // no lookup ever matches it again, sunk far below the map; the game frees it with its tile.
 constexpr char kRetired[] = "refit_retired";
@@ -710,7 +710,7 @@ bool create_objects(Anchor& a, const double* m, const Sources& src) {
     }
     if (!src.con || peek_qword(src.con) != g_vt_inter || !console_source_ok(src.con)) {
         // No box without its console: the server despawns a returning ship before it looks for the console, and
-        // without one no editor opens (0x7e98c0).
+        // without one no editor opens.
         g_need_sources = true;
         return false;
     }
@@ -1445,7 +1445,9 @@ bool setup() {
     if (!swml2::require(SWML_CAP_GAME_LOOP, "Onboard Workbench")) return false;
     std::wstring key;
     if (swml2::setting(L"workbench", L"hotkey", key) == SWML_OK && !key.empty()) {
-        std::string k(key.begin(), key.end());
+        std::string k;
+        k.reserve(key.size());
+        for (wchar_t wc : key) k += static_cast<char>(wc);
         if (auto b = swml_input::parse(k)) {
             g_vk = b->key, g_mods = b->modifiers;
             g_key_name = k;

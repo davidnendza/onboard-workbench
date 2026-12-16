@@ -1,7 +1,7 @@
 # package.py [--install] : build the release zip dist/onboard_workbench-<version>.zip from build/ and game/, and with
 # --install also copy it into the local SWML mods folder (and the game data into Stormworks' data/mods, as the SWML
 # launcher would on Play). The shipped game/mod.xml desc gets an "[built YYYY-MM-DD HH:MM]" stamp so the game's
-# Mods menu shows which build is installed (David's request, 2026-11-20). Run after build.bat.
+# Mods menu shows which build is installed. Run after build.bat.
 import os, re, shutil, sys, time, zipfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

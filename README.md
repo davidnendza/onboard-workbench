@@ -11,7 +11,8 @@ Your PC only. **Single player.** Multiplayer is not supported: the host can't se
 
 ## How to use it
 
-1. Install [SWML](https://swml.kivts.net/install), click **Add Mods...** in the SWML window and pick the zip.
+1. Install [SWML](https://swml.kivts.net/install) and install the mod from the **Community** tab in the SWML window.
+   Or download the zip from the GitHub releases, click **Add Mods...** in the SWML window and pick the zip.
 2. Start Stormworks from Steam. In a new world, enable the **Onboard Workbench** data mod. For an existing world, see
    "Existing worlds" below.
 3. In the vehicle editor, place the **Onboard Workbench** block (a small workbench) on a floor of your ship and spawn
@@ -57,7 +58,7 @@ game closed and a backup made.
 
 ## Building from source
 
-- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.0 or later). The mod finds functions at run time (names, code patterns) instead of through SWML's
+- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.1 or later). The mod finds functions at run time (names, code patterns) instead of through SWML's
   address tables; its data-layout offsets are in `src/anchor.h` and `src/setup.cpp`.
 - `game/`: the Onboard Workbench block (definition and model), installed by SWML as the mod's game data.
 - `build.bat`: set `SWML_SDK_DIR` to the SDK folder and `VCVARS` to your `vcvars64.bat`; needs CMake and Ninja.
@@ -65,6 +66,11 @@ game closed and a backup made.
 - The other `tools/` scripts are the Python probes used to find the game structures the mod uses (read-only memory
   scans of a running game, disassembly helpers), plus `repair_tiles.py`, which repairs save tiles damaged by builds
   before 0.5.6.
+
+## Licence
+
+MIT (see `LICENSE`). The block's model (`game/meshes/onboard_workbench.mesh`) is a scaled copy of Stormworks' own
+workbench model, which belongs to Geometa; the licence covers only the original work in this repository.
 
 ## Something wrong?
 
