@@ -107,9 +107,10 @@ constexpr size_t kSceneInApp = 0x12060, kAppCurrentState = 0x2f0;
 GameFns g_fns;
 bool g_ok = false;
 // The fixed struct offsets (anchor.h, kSceneInApp, kAppCurrentState) were checked against this exe build only
-// (0x6b1d3ac3 = v1.15.32, the 2026-12-12 update; same data layout as 0x6b1c07cc and v1.15.28 = 0x6b17ced0, code moved).
+// (0x6b21ad68 = v1.15.33, the 2026-12-16 update; same offsets as 0x6b1d3ac3 = v1.15.32, checked by how often the game code
+// uses each one; that build had the same data layout as 0x6b1c07cc and v1.15.28 = 0x6b17ced0, code moved).
 // Any other build: the mod stays off instead of writing through offsets that may have moved.
-constexpr uint32_t kGameBuild = 0x6b1d3ac3;
+constexpr uint32_t kGameBuild = 0x6b21ad68;
 constexpr char kBlockId[] = "onboard_workbench"; // the part's definition id (game/data/definitions/<id>.xml)
 constexpr char kNamePrefix[] = "refit_";
 constexpr int kMaxAnchors = 16;
