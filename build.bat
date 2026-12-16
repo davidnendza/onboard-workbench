@@ -4,7 +4,7 @@ rem   SWML_SDK_DIR  the SWML SDK folder (the one with SwmlMod.cmake), from https
 rem   VCVARS        vcvars64.bat of your Visual Studio / Build Tools install
 rem Needs CMake and Ninja on PATH (pip install cmake ninja works).
 if "%SWML_SDK_DIR%"=="" set "SWML_SDK_DIR=C:/code/Stormworks/vendor/swml/sdk"
-if "%VCVARS%"=="" set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+if "%VCVARS%"=="" set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 call "%VCVARS%" >nul || exit /b 1
 cd /d "%~dp0"
 if not exist build\build.ninja python -m cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=ninja -DSWML_SDK_DIR="%SWML_SDK_DIR%" || exit /b 1

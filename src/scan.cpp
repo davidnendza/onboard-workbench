@@ -30,7 +30,9 @@ int scan_one(uintptr_t base, size_t size, const float (*sizes)[3], int nsizes, c
             const float* s = reinterpret_cast<const float*>(a);
             for (int k = 0; k < nsizes; k++) {
                 if (s[0] != sizes[k][0] || s[1] != sizes[k][1] || s[2] != sizes[k][2]) continue;
-                for (int layout : {504, 128}) {
+                // Index loop: VS2022 rejects a range-for over a braced list inside __try (C2059).
+                for (int li = 0; li < 2; li++) {
+                    const int layout = li == 0 ? 504 : 128;
                     const double* m = reinterpret_cast<const double*>(a - layout);
                     if (!sane_matrix(m) || n >= room) continue;
                     out[n++] = {const_cast<double*>(m), const_cast<float*>(s), k, layout};

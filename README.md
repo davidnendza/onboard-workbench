@@ -58,7 +58,7 @@ game closed and a backup made.
 
 ## Building from source
 
-- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 4.9.1 or later). The mod finds functions at run time (names, code patterns) instead of through SWML's
+- `src/`: the mod (C++, built against the [SWML](https://github.com/kiVts/swml) SDK 5.0.0 or later). The mod finds functions at run time (names, code patterns) instead of through SWML's
   address tables; its data-layout offsets are in `src/anchor.h` and `src/setup.cpp`.
 - `game/`: the Onboard Workbench block (definition and model), installed by SWML as the mod's game data.
 - `build.bat`: set `SWML_SDK_DIR` to the SDK folder and `VCVARS` to your `vcvars64.bat`; needs CMake and Ninja.
