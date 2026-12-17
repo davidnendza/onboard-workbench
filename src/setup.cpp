@@ -31,6 +31,7 @@
 #include "sdk.h"
 #include "sdk_v2.hpp"
 #include "gl_text.h"
+#include "game_addrs.h"
 #include "present.h"
 
 #include <windows.h>
@@ -54,7 +55,7 @@ std::atomic<uint64_t> g_free_epoch{0};       // bumped whenever a box or console
 
 // ---- physics hook: heartbeat only ----
 // btDiscreteDynamicsWorld::integrateTransforms (its vtable slot 35), builds 0x6b17ced0, 0x6b1c07cc and 0x6b1d3ac3
-// (0x136200 on 0x6b0b0b98).
+// (0x136200 on 0x6b0b0b98). The RVA is the one on build 0x6b21ad68; addr_find::live finds it on the running build.
 constexpr uintptr_t kIntegrateRva = 0x13e4d0;
 constexpr uint8_t kIntegratePrologue[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48,
                                           0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x4c};
@@ -72,8 +73,8 @@ void __fastcall integrate_detour(void* world, double dt) {
 }
 
 bool install_physics_hook() {
-    auto* at = reinterpret_cast<uint8_t*>(game_base() + kIntegrateRva);
-    if (memcmp(at, kIntegratePrologue, sizeof kIntegratePrologue) != 0) {
+    auto* at = reinterpret_cast<uint8_t*>(addr_find::live(kIntegrateRva));
+    if (!at || !addr_find::same(kIntegrateRva, kIntegratePrologue, sizeof kIntegratePrologue)) {
         swlog("integrateTransforms at +%llx doesn't match (game updated, or another mod hooks it); refit is off",
               static_cast<unsigned long long>(kIntegrateRva));
         return false;
@@ -110,6 +111,8 @@ bool g_ok = false;
 // (0x6b21ad68 = v1.15.33, the 2026-12-16 update; same offsets as 0x6b1d3ac3 = v1.15.32, checked by how often the game code
 // uses each one; that build had the same data layout as 0x6b1c07cc and v1.15.28 = 0x6b17ced0, code moved).
 // Any other build: the mod stays off instead of writing through offsets that may have moved.
+// Keep this gate even though the code addresses are found at run time (addr_find): no run-time check pins the ~30-40
+// struct offsets, so the mod stays locked to the build they were verified on.
 constexpr uint32_t kGameBuild = 0x6b21ad68;
 constexpr char kBlockId[] = "onboard_workbench"; // the part's definition id (game/data/definitions/<id>.xml)
 constexpr char kNamePrefix[] = "refit_";
@@ -1444,6 +1447,11 @@ void present(HDC dc) {
 
 bool setup() {
     if (!swml2::require(SWML_CAP_GAME_LOOP, "Onboard Workbench")) return false;
+    // Before any game address is used (the hooks install after setup).
+    const int missing = addr_find::init(game_addrs::kRecipes, game_addrs::kChecks,
+                                        [](const char* name) { swlog("game address not found: %s", name); });
+    swlog("game build %08x; addresses found at run time (reference build %08x): %d of %zu not found", game_build(),
+          game_addrs::kRefBuild, missing, std::size(game_addrs::kRecipes));
     std::wstring key;
     if (swml2::setting(L"workbench", L"hotkey", key) == SWML_OK && !key.empty()) {
         std::string k;

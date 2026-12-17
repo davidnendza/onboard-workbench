@@ -49,6 +49,8 @@ Change these on the mod's Settings tab in the SWML window. The value shown is th
 - Made for Stormworks v1.15.33 (game exe build 0x6b21ad68, the 2026-12-16 update; v1.15.32 needs version 0.7.7). The mod finds the game's code by name and code pattern,
   but the layout of the game's data it reads is checked per game version: after a game update it turns itself off and
   says so on the Mods tab until a new version is out, instead of risking your saves.
+- 0.7.9: the game code address it hooks is now found at run time instead of being fixed. The data-layout check above
+  still applies, so after a game update the mod still stays off until a new version is out.
 
 ## Existing worlds
 
